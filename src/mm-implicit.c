@@ -73,52 +73,40 @@ static block_t *block_from_payload(void *ptr) {
     return ptr - offsetof(block_t, payload);
 }
 
-/** my helpers */
-static size_t min_block_size(void) {
-    return round_up(sizeof(block_t), ALIGNMENT);
-}
-static void split_block(block_t *block, size_t alloc_size) {
-    size_t curr_size = get_size(block);
-    size_t remainder_size = curr_size - alloc_size;
+/** helpers*/ 
+static void splitB(block_t *block, size_t alloc_size) {
+    size_t remS = get_size(block) - alloc_size;
 
-    if (remainder_size < min_block_size()) {
-        set_header(block, curr_size, true);
-        return;
-    }
+    if (remS < round_up(sizeof(block_t), ALIGNMENT)) {
+        set_header(block, get_size(block), true);
+    } else {
+        block_t *rem = (block_t *)((uint8_t *)block + alloc_size);
+        set_header(block, alloc_size, true);
+        set_header(rem, remS, false);
 
-    set_header(block, alloc_size, true);
-
-    block_t *remainder = (block_t *)((uint8_t *)block + alloc_size);
-    set_header(remainder, remainder_size, false);
-
-    if (block == mm_heap_last) {
-        mm_heap_last = remainder;
+        if (block == mm_heap_last) {
+            mm_heap_last = rem;
+        }
     }
 }
-static void coalesce_all(void) {
+static void coalAllB(void) {
     if (mm_heap_first == NULL || mm_heap_last == NULL) {
         return;
     }
-
     block_t *curr = mm_heap_first;
-
-    while (curr <= mm_heap_last) {
-        if (curr == mm_heap_last) {
-            break;
-        }
-        block_t *next = (block_t *)((uint8_t *)curr + get_size(curr));
-        if (!is_allocated(curr) && !is_allocated(next)) {
-            size_t new_size = get_size(curr) + get_size(next);
-            set_header(curr, new_size, false);
-
+    while (curr != mm_heap_last) {
+        block_t *next = (block_t *) ((uint8_t *) curr + get_size(curr));
+        if (!is_allocated(next) && !is_allocated(curr)) {
+            set_header(curr, get_size(curr) + get_size(next), false);
             if (next == mm_heap_last) {
                 mm_heap_last = curr;
             }
-            continue;
+        } else {
+            curr = next;
         }
-        curr = next; 
     }
 }
+
 /**
  * mm_init - Initializes the allocator state
  */
@@ -141,11 +129,12 @@ bool mm_init(void) {
 void *mm_malloc(size_t size) {
     // The block must have enough space for a header and be 16-byte aligned
     size = round_up(sizeof(block_t) + size, ALIGNMENT);
-    coalesce_all();
+    coalAllB();
+
     // If there is a large enough free block, use it
     block_t *block = find_fit(size);
     if (block != NULL) {
-        split_block(block, size);
+        splitB(block, size);
         return block->payload;
     }
 
@@ -192,23 +181,19 @@ void *mm_realloc(void *old_ptr, size_t size) {
         mm_free(old_ptr);
         return NULL;
     }
-
-    void *new_ptr = mm_malloc(size);
-    if (new_ptr == NULL) {
+    void *newP = mm_malloc(size);
+    if (newP == NULL) {
         return NULL;
     }
 
-    block_t *old_block = block_from_payload(old_ptr);
-    size_t old_block_size = get_size(old_block);
-    size_t old_payload_size = old_block_size - offsetof(block_t, payload);
-    size_t copy_size = old_payload_size;
-    if (size < copy_size) {
-        copy_size = size;
+    block_t *prevB = block_from_payload(old_ptr);
+    size_t copyS = get_size(prevB) - offsetof(block_t, payload);
+    if (size < copyS) {
+        copyS = size;
     }
-
-    memcpy(new_ptr, old_ptr, copy_size);
+    memcpy(newP, old_ptr, copyS);
     mm_free(old_ptr);
-    return new_ptr;
+    return newP;
 }
 
 /**
@@ -219,13 +204,13 @@ void *mm_calloc(size_t nmemb, size_t size) {
     if (nmemb != 0 && total / nmemb != size) {
         return NULL;
     }
-    void *ptr = mm_malloc(total);
-    if (ptr == NULL) {
+    void *p = mm_malloc(total);
+    if (p == NULL) {
         return NULL;
     }
-    memset(ptr, 0, total);
 
-    return ptr;
+    memset(p, 0, total);
+    return p;
 }
 
 /**
